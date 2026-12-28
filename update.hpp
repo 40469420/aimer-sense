@@ -1,7 +1,7 @@
 #pragma once
 #include <winhttp.h>
 namespace updates {
-constexpr auto version = "1.0.1";
+constexpr auto version = "1.0.2";
 constexpr auto repo = "https://github.com/40469420/aimer-sense/releases";
 constexpr auto api =
     "https://api.github.com/repos/40469420/aimer-sense/releases/latest";
@@ -51,7 +51,7 @@ inline QByteArray fetch(QUrl url, bool asset) {
   QFile f(asset ? "update-test.dll.bin" : "update-test.json");
   return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray{};
 #else
-  Handle session{WinHttpOpen(L"AimerSense/1.0.1",
+  Handle session{WinHttpOpen(L"AimerSense/1.0.2",
                              WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr,
                              nullptr, 0)};
   if (!session || !WinHttpSetTimeouts(session, 4000, 5000, 5000, 7000))

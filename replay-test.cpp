@@ -42,6 +42,14 @@ struct Replay {
       e = {};
     if (mode == "no-banner")
       pixels.banner = {};
+    if (mode == "no-feed")
+      pixels.feed = {};
+    if (mode == "teammate")
+      for (int j = 0; j < 14; j++)
+        for (int x = 0; x < 550; x += 2) {
+          pixels.feed.uv[j][x] = 145;
+          pixels.feed.uv[j][x + 1] = 90;
+        }
     if (mode == "no-player")
       pixels.self = {};
     if (mode == "other-row") {
@@ -56,10 +64,16 @@ struct Replay {
       printf("%.2f %d/%d x%d glow%d hit%d dmg%d change%d\n", n / 60., e.white,
              e.span, e.leftEdge, e.glow, e.hit, e.damage, e.centerChange);
     fight.observe(f.t, e);
+    if (mode == "fast" && e.fill >= 0) {
+      auto b = fight.rapid(f.t);
+      auto h = inspect(pixels);
+      printf("%.2f fill%d w%d n%d hits%d drops%d ready%d\n", n / 60., e.fill,
+             e.width, b.n, b.hits, b.drops, b.converted(f.t));
+    }
     auto rev = gate.revision;
     gate.process(f.t, pixels, fight, false);
 
-    while (gate.pending && !gate.reader.ready())
+    while ((gate.pending || gate.readingRow) && !gate.reader.ready())
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // consume on next sample as in OBS
     report(fight.finish(f.t, p));

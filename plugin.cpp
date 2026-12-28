@@ -1,5 +1,5 @@
-#include "verify.hpp"
 #include <obs-module.h>
+#include "verify.hpp"
 #include <obs-frontend-api.h>
 #include <windows.h>
 #include <Xinput.h>
@@ -471,7 +471,7 @@ struct App : QObject {
     footer->addWidget(check);
     connect(check, &QPushButton::clicked, this, [this] { runUpdate(true); });
     footer->addStretch();
-    footer->addWidget(label("v1.0.1"));
+    footer->addWidget(label("v1.0.2"));
     root->addLayout(footer);
   }
 
@@ -1155,7 +1155,8 @@ static void frontend(obs_frontend_event e, void *) {
   }
 }
 bool obs_module_load() {
-  blog(LOG_INFO, "[Aimer Sense] v1.0.1 | Experimental profile: Apex Legends");
+  blog(LOG_INFO,
+       "[Aimer Sense] v1.0.2 | Experimental profile: Apex Legends");
   app = new App;
   obs_frontend_add_event_callback(frontend, nullptr);
   return true;

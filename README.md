@@ -9,6 +9,7 @@ Automatic highlight capture for OBS Studio on Windows. Aimer Sense watches the g
 ## What it captures
 
 - Likely One-Clip, Clean Tracking and Sustained Burst, each with its own toggle
+- Fast damage bursts with a fresh personal knock or kill, including cases where another notification covers the banner
 - Configurable selectivity, pre-roll, post-roll and fight end delay
 - A standalone window or an OBS dock with recent clips and session diagnostics
 

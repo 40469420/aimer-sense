@@ -47,7 +47,7 @@ template <int X, int Y, int W, int H> struct Patch {
 };
 struct OutcomePixels {
   Patch<560, 630, 544, 66> banner;
-  Patch<1040, 160, 550, 28> feed;
+  Patch<1040, 160, 550, 56> feed;
   Patch<38, 832, 50, 70> self;
   Patch<1410, 830, 214, 80> weapon;
   Patch<615, 0, 434, 38> heading;

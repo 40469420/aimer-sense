@@ -113,6 +113,108 @@ struct Verification {
     onset = feedChange = 0;
     provisional = Credit::None;
   }
+  // Only consider fresh local weapon rows after a rapid damaging burst.
+  // Require a stable attacker accent, weapon separator and explicit knock
+  // arrow or a concurrent squad elimination message. Never use a name list.
+  Ms transition = 0, rowStart = 0, rowNext = 0, playingAt = 0;
+  int accent = 0, rowAttempts = 0;
+  bool readingRow = false, knockIcon = false, squad = false;
+  std::string priorText;
+  bool weaponRow(const OutcomePixels &p, bool &arrow) const {
+    // OBS can shift subsampled chroma relative to the luma edge. Match
+    // either side of a stroke, then check for a neutral weapon separator.
+    if (!accent) return false;
+    int strokes=0,right=0,others=0;
+    for (int x=3;x<405;++x){
+
+      int n=0;
+      for(int y=6;y<23;++y){
+        int l=p.feed.y[y][x];
+        if(l<=85 || l-p.feed.y[y][x-2]<=24)continue;
+        int c=teamColour(p.feed.u(x,y),p.feed.v(x,y));
+        int adjacent=teamColour(p.feed.u(x+2,y),p.feed.v(x+2,y));
+        if(c==accent || adjacent==accent)++n;
+        else if(c)++others;
+      }
+      if(n>=2){strokes+=n;right=x;}
+    }
+    if(strokes<45 || others>=strokes || right>395)return false;
+    int gun = 0, name = 0, red = 0;
+    for (int x = right + 3; x < 540; x++) {
+      int stem = 0;
+      for (int y = 6; y < 23; ++y) {
+        bool white = p.feed.y[y][x] > 165 && abs(p.feed.v(x, y) - 128) < 24;
+        if (x < right + 53)
+          gun += white;
+        if (x > right + 68)
+          name += white;
+        if (x > right + 45 && x < right + 85)
+          stem += p.feed.v(x, y) > 165 && p.feed.y[y][x] < 155;
+      }
+      red = std::max(red, stem);
+    }
+    arrow = red >= 7;
+    return gun >= 25 && name >= 65;
+  }
+  void conversion(Ms t, const OutcomePixels &p, const Visual &v, Fight &fight,
+                  bool slow, bool gap) {
+    if (gap) {
+      transition = rowStart = playingAt = 0;
+      accent = 0;
+    }
+    if (v.playing()) {
+      playingAt = t;
+      accent = v.colour;
+    }
+    if (readingRow && reader.ready()) {
+      readingRow = false;
+      auto text = reader.rowResult(squad);
+      if (rowStart && t - rowStart <= 900 && text.size() >= 10 &&
+          text == priorText && (knockIcon || squad)) {
+
+        if (fight.rapid(rowStart).converted(rowStart)) {
+          fight.fastConversion(rowStart,
+                               knockIcon ? Credit::Knock : Credit::Kill);
+          accepted = rowStart;
+          ++count;
+          note(fight.decision);
+        }
+        rowStart = 0;
+        return;
+      }
+      priorText = text;
+    }
+    if (rowStart && t - rowStart > 900)
+      rowStart = 0;
+    if (!gap && playingAt && t-playingAt<=1400 && changed(prior,p)) transition=t;
+    if (slow || !reader.available || pending || readingRow || gap ||
+        !playingAt || t - playingAt > 1400)
+      return;
+    bool icon = false;
+    if (!rowStart) {
+      auto b = fight.rapid(t);
+      if (!b.converted(t))
+        return;
+
+
+      if (!transition || transition < b.start || t - transition > 650 || !weaponRow(p, icon))
+        return;
+      rowStart = t;
+      transition = 0;
+      rowAttempts = 0;
+      squad = false;
+      priorText.clear();
+    }
+    if (t < rowNext || rowAttempts >= 5 || !weaponRow(p, icon))
+      return;
+    knockIcon = icon;
+    reader.readRow(p);
+    readingRow = true;
+    rowNext = t + 125;
+    ++rowAttempts;
+    ++scanned;
+    note("BURST_CREDIT_READ");
+  }
   void process(Ms t, const OutcomePixels &p, Fight &fight, bool slow) {
     auto v = inspect(p);
     bool gap = !previous || t <= previous || t - previous > 600;
@@ -138,6 +240,7 @@ struct Verification {
       if (onset && visible && v.playing())
         playerWitness = true;
       drain(t, fight);
+      conversion(t, p, v, fight, slow, gap);
       if (!gap && active && v.same >= 45 && changed(prior, p))
         feedChange = t;
       if (!active) {
@@ -171,8 +274,8 @@ struct Verification {
           onset = 0;
           note("WINDOW_CLOSED");
         }
-        if (onset && provisional == Credit::None && !pending && t >= nextRead &&
-            attempts < 5) {
+        if (onset && provisional == Credit::None && !pending && !readingRow &&
+            t >= nextRead && attempts < 5) {
           if (slow) {
             ++throttled;
             note("OCR_THROTTLED");
@@ -194,6 +297,7 @@ struct Verification {
         }
       }
     } catch (...) {
+      readingRow = false;
       pending = false;
       reader.available = false;
       note("OCR_ERROR");

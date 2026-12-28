@@ -37,6 +37,7 @@ inline std::string filename(std::string reason, std::string stamp,
 }
 struct Evidence {
   bool hit = false, damage = false, target = false, stick = false;
+  int fill = -1, axis = 0, width = 0;
   int motion = 0, offset = 0;
   bool centerChange = false;
   int span = 0, leftEdge = 0, white = 0, bar = 0, glow = 0, ink = 0;
@@ -47,7 +48,7 @@ struct Frame {
   template <class T>
   void readHud(T *luma, T *uv, int ys, int vs, int w, int h, int ox = 0,
                int oy = 0) {
-    for (int j = 0; j < 64; ++j) {
+    for (int j = 0; j < 76; ++j) {
       int y = (h / 2 + (2 * j - 152) * h / 936 - oy) & ~1;
       for (int i = 0; i < 128; ++i) {
         int x = (w / 2 + (2 * i - 160) * w / 1664 - ox) & ~1;
@@ -57,7 +58,7 @@ struct Frame {
       }
     }
   }
-  std::array<unsigned char, 8192> hy{}, hv{};
+  std::array<unsigned char, 128 * 76> hy{}, hv{};
   static constexpr int W = 160, H = 96;
   // Central 50% x 53.3% of output. Luma and red chroma.
   std::array<unsigned char, W * H> y{}, v{};
@@ -67,7 +68,7 @@ struct Vision {
   Frame prev{}, anchor{};
   Ms nextFlow = 0, flowUntil = 0, flowCooldown = 0;
   int lastInk = 0, lastGlow = 0, lastMark = 0, lastDamage = 0;
-  Evidence read(const Frame &f, const Profile &p, bool exporting=false) {
+  Evidence read(const Frame &f, const Profile &p, bool exporting = false) {
     Evidence e;
     int mark = 0, hud = 0, arms = 0, contrast = 0;
     int dx = int(80 + (p.damageX - .5) * 320),
@@ -137,7 +138,8 @@ struct Vision {
         flowUntil = f.t + 1150;
         flowCooldown = f.t + 3200;
       }
-      if (contrast >= 5 && (f.t >= nextFlow || (!exporting && f.t < flowUntil))) {
+      if (contrast >= 5 &&
+          (f.t >= nextFlow || (!exporting && f.t < flowUntil))) {
         nextFlow = f.t + 195;
         int c = flow(80, 48, 8, 2);
         if (abs(c) <= 3) {
@@ -250,6 +252,34 @@ struct Vision {
       e.bar = 0;
     lastInk = ink;
     lastGlow = glow;
+    // Track a neutral fill followed by a red depletion trail, separately
+    // from the legacy largest-bright-region estimator. Normalize by width.
+    for (int y = 14; y < 76; ++y) {
+      int base = y * 128;
+      for (int x = 0; x < 128;) {
+        int a = x;
+        while (x < 128 && f.hy[base + x] >= 170 && f.hv[base + x] < 158)
+          ++x;
+        int mid = x;
+        if (mid - a >= 3 && x < 127 && f.hv[base + x + 1] >= 176)
+          ++x;
+        while (x < 128 && f.hv[base + x] >= 176 && f.hy[base + x] > 35)
+          ++x;
+        if (x == a) {
+          ++x;
+          continue;
+        }
+        int w = x - a;
+        if (w < 44 || w > 80 || mid - a < 3 || x - mid < 3 || w <= e.width)
+          continue;
+        int axis = (x + a) / 2 - 80;
+        if (std::abs(axis) > w / 2)
+          continue;
+        e.width = w;
+        e.fill = (mid - a) * 100 / w;
+        e.axis = axis;
+      }
+    }
     prev = f;
     return e;
   }
@@ -451,6 +481,86 @@ struct Fight {
       ev.confidence = std::min(96, 72 + feedback * 2 + drops * 3);
     }
   }
+  struct Burst {
+    Ms start = 0, end = 0;
+    int high = 0, low = 100, n = 0, hits = 0, drops = 0, width = 0;
+    double control = 0;
+    bool converted(Ms now) const {
+      // Repeated depletion under steady aim is independent of camera movement.
+      bool sustained=hits>=1 && drops>=3 && high-low>=60 && control>=0.8*n;
+      return n >= 3 && (hits>=2 || sustained) && drops >= 2 && high - low >= 40 &&
+             low <= 50 && end - start >= 150 && now - start <= 1800 &&
+             now - end <= 650;
+    }
+  };
+  Burst rapid(Ms t) const {
+    Burst b;
+    int priorInk=0;
+    for (unsigned i = 0; i < history.size(); ++i) {
+      auto q = history[(cursor + i) % history.size()];
+      auto &e = q.e;
+      if (q.t <= lastCredit || q.t > t || t - q.t > 1800)
+        continue;
+      if (e.fill < 0) {
+        if (b.n && q.t - b.end <= 250 && e.hit)
+          b.hits++;
+        continue;
+      }
+      if (b.n && (q.t - b.end > 400 || abs(e.width - b.width) > b.width / 3 ||
+                  e.fill > b.low + 12)) {
+        if (b.converted(q.t))
+          continue;
+        b = {};
+      }
+      if (!b.n) {
+        b.start = q.t;
+        b.high = e.fill;
+        b.width = e.width;
+      } else
+        b.drops += e.fill + 4 <= b.low;
+      // A centered burst can change damage feedback without camera motion.
+      bool damageStep=b.n && e.fill+4<=b.low && (e.damage || (e.ink>0 && std::abs(e.ink-priorInk)>=10));
+      priorInk=e.ink;
+      b.low = std::min(b.low, e.fill);
+      b.n++;
+      b.end = q.t;
+      b.control += std::max(0., 1. - std::abs(e.axis) / double(e.width));
+      b.hits +=
+          damageStep || e.hit || (e.centerChange && (e.damage || e.glow >= 40)) ||
+          (e.fill < b.high && e.width >= 44 && e.centerChange && e.ink > 0);
+    }
+    return b;
+  }
+  void fastConversion(Ms t, Credit kind) {
+    auto b = rapid(t);
+    if (!b.converted(t) || kind == Credit::None)
+      return;
+    lastCredit = t;
+    observations = b.n;
+    depleted = b.high - b.low;
+    damagePassed++;
+    double pace = std::min(1., 1000. / double(b.end - b.start));
+    score = std::clamp(
+        int(std::round(100 * (b.control / b.n) *
+                       std::sqrt(pace * std::min(1., depleted / 55.)))),
+        0, 100);
+    decision = "AIM_BELOW_FLOOR";
+    if (score < 68)
+      return;
+    decision = "FAST_CONVERSION";
+    aimPassed++;
+    if (!ev.start)
+      ev.start = b.start;
+    ev.end = std::max(ev.end, b.end);
+    if (score > ev.quality) {
+      ev.credit = kind;
+      ev.creditedAt = t;
+      ev.peak = b.end;
+      ev.reason = "Likely One-Clip";
+      ev.quality = score;
+      ev.confidence = 90;
+    }
+  }
   Event finish(Ms t, const Profile &p) {
     if (!ev.start || t - ev.end <= 1000 * std::max(p.post, p.gap))
       return {};
@@ -490,4 +600,3 @@ struct Saves {
   }
 };
 } // namespace aim
-

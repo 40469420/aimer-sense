@@ -113,6 +113,38 @@ struct Reader {
       return 255;
     });
   }
+  void readRow(const OutcomePixels &p) {
+    scan = recognize(550, 156, [&](int x, int y) {
+      if (y < 56)
+        return 255 - p.feed.y[y][x];
+      if (y >= 70 && y < 98)
+        return 255 - std::clamp((p.feed.y[y - 70][x] - 90) * 3, 0, 255);
+      if (y >= 112 && y < 150 && x < 434)
+        return 255 - p.heading.y[y - 112][x];
+      return 255;
+    });
+  }
+  std::string rowResult(bool &squad) {
+    auto result = scan.GetResults();
+    scan = nullptr;
+    std::string best;
+    for (auto l : result.Lines()) {
+      if (!l.Words().Size())
+        continue;
+      auto y = l.Words().GetAt(0).BoundingRect().Y / 3;
+      auto text = letters(winrt::to_string(l.Text()));
+      if (text.find("SPECTAT") != text.npos ||
+          text.find("SUMMARY") != text.npos ||
+          text.find("DEATHRECAP") != text.npos)
+        return {};
+      if (y > 23 && y < 56 && text.find("YOUELIMINATED") != text.npos &&
+          text.find("SQUAD") != text.npos)
+        squad = true;
+      if ((y < 23 || (y >= 70 && y < 98)) && text.size() > best.size())
+        best = text;
+    }
+    return best;
+  }
   bool ready() { return scan && scan.Status() != wf::AsyncStatus::Started; }
   const char *finish(bool localFeed) {
     auto result = scan.GetResults();
