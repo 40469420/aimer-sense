@@ -1,0 +1,13 @@
+*.dll
+*.exe
+*.obj
+*.lib
+*.exp
+*.res
+*.pdb
+*.zip
+*.mp4
+*.mov
+frontend.def
+.vs/
+build/
